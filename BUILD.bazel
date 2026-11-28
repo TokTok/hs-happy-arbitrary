@@ -59,7 +59,7 @@ haskell_library(
     name = "parser",
     srcs = [":Parser"],
     extra_srcs = ["src/Language/Happy/Parser.y"],
-    ghcopts = ["-DSOURCE=\"$(location src/Language/Happy/Parser.y)\""],
+    ghcopts = ["-DSOURCE=\"$(execpath src/Language/Happy/Parser.y)\""],
     src_strip_prefix = "src",
     tags = [
         "haskell",
