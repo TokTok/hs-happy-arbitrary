@@ -23,7 +23,7 @@ import           Language.Happy.GenTree   (flatten, getRules)
 import           Language.Happy.Grammar   (Sym (..), fromAst)
 import           Language.Happy.Lexer     (runAlex)
 import           Language.Happy.Linker    (LinkConfig (..), defaultLinkConfig,
-                                           makeConfig, renderUnchecked)
+                                           linkGenerator, renderUnchecked)
 import           Language.Happy.Parser    (parseGrammar)
 import           Options.Applicative
 import           System.Exit              (die)
@@ -71,10 +71,10 @@ printPrograms :: AlexFile -> FilePath -> Options -> IO ()
 printPrograms alex path opts = do
     grammar <- LBS.readFile path
     happy <- either (die . ("Can't parse the Happy file: " ++)) return (runAlex grammar parseGrammar)
-    let config = makeConfig defaultLinkConfig alex
+    let gen = linkGenerator defaultLinkConfig alex (startSym opts) happy
     used <- forM [1 .. iterations opts] $ \_ -> do
         (code, rules) <- generate $ resize (size opts) $ do
-            tree <- genTree config (startSym opts) happy
+            tree <- genTree gen
             code <- renderUnchecked (flatten tree)
             return (code, getRules tree)
         either (\err -> Text.putStrLn ("<" <> err <> ">")) (BS.putStr . Text.encodeUtf8 . (<> "\n")) code

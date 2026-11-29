@@ -6,7 +6,8 @@ import           Data.Text              (Text)
 import           Language.Happy.Ast     (Sym (..))
 import           Language.Happy.GenTree (flatten)
 import           Language.Happy.Grammar (Rules)
-import           Language.Happy.Sized   (Range (..), genSized, ranges)
+import           Language.Happy.Sized   (Range (..), genSized, generator,
+                                         ranges)
 import           Test.Hspec             (Spec, describe, it, shouldBe)
 import           Test.QuickCheck        (choose, forAll, (===))
 
@@ -40,9 +41,9 @@ spec = do
     describe "genSized" $ do
         it "makes trees of exactly the size asked for" $
             forAll (choose (0, 300)) $ \n ->
-                forAll (genSized rules tokens (sym "List") n) $ \tree ->
+                forAll (genSized (generator rules tokens (sym "List")) n) $ \tree ->
                     length (flatten tree) === n
 
         it "makes the closest size when the asked one is impossible" $
-            forAll (genSized rules tokens (sym "Gap") 2) $ \tree ->
+            forAll (genSized (generator rules tokens (sym "Gap")) 2) $ \tree ->
                 length (flatten tree) `elem` [1, 3]

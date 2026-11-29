@@ -7,6 +7,7 @@ module Language.Happy.Linker
     , Lexer
     , StartCode
     , TokenGen (..)
+    , linkGenerator
     , generateChecked
     , generateSource
     , makeConfig
@@ -22,7 +23,8 @@ import           Data.Text                (Text)
 import qualified Data.Text                as Text
 import           Language.Alex.Arbitrary  (fixedString, genRegex)
 import           Language.Alex.Ast        (AlexFile (..), Regex, Rule (..))
-import           Language.Happy.Arbitrary (Config (..), genTokens)
+import           Language.Happy.Arbitrary (Config (..), Generator, fromGrammar,
+                                           genTokens)
 import           Language.Happy.Ast       (Node)
 import           Language.Happy.Lexer     (Lexeme)
 import           Test.QuickCheck          (Gen, elements, suchThatMaybe)
@@ -70,19 +72,22 @@ data TokenGen = TokenGen
       -- 'Nothing' if no lexer rule makes the token there.
     }
 
--- | Generates source code that the lexer agrees with. A tree is drawn again if
--- one of its tokens can't be rendered, up to 100 times.
-generateChecked :: LinkConfig -> AlexFile -> Lexer -> Text -> Node (Lexeme Text) -> Gen Text
-generateChecked cfg alex lexer start happy = go (100 :: Int) ""
-  where
-    -- Shared between tries, so the grammar is worked out once.
-    tokens = genTokens (makeConfig cfg alex) start happy
-    go 0 err = error $ "generateChecked: no tree could be rendered in 100 tries, the last one because " ++ Text.unpack err
-    go n _ = tokens >>= renderChecked lexer >>= either (go (n - 1)) pure
+-- | Prepare a Happy grammar for generating trees, with its tokens linked to the
+-- Alex lexer rules.
+linkGenerator :: LinkConfig -> AlexFile -> Text -> Node (Lexeme Text) -> Generator TokenGen
+linkGenerator cfg alex = fromGrammar (makeConfig cfg alex)
 
--- | Generates source code without checking what the lexer makes of it.
-generateSource :: LinkConfig -> AlexFile -> Text -> Node (Lexeme Text) -> Gen (Either Text Text)
-generateSource cfg alex start happy = genTokens (makeConfig cfg alex) start happy >>= renderUnchecked
+-- | Generate source code that lexes back to the same tokens. If a tree can't be
+-- rendered, we try another one (at most 100 times).
+generateChecked :: Lexer -> Generator TokenGen -> Gen Text
+generateChecked lexer g = go (100 :: Int) ""
+  where
+    go 0 err = error $ "generateChecked: no tree could be rendered in 100 tries, the last one because " ++ Text.unpack err
+    go n _ = genTokens g >>= renderChecked lexer >>= either (go (n - 1)) pure
+
+-- | Generate source code without checking it with the lexer.
+generateSource :: Generator TokenGen -> Gen (Either Text Text)
+generateSource g = genTokens g >>= renderUnchecked
 
 -- | Joins the tokens' text so that the lexer finds exactly these tokens again.
 -- A token's text and the space before it are drawn again until the lexer

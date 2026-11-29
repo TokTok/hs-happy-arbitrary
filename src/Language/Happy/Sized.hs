@@ -5,6 +5,8 @@
 -- can make its share. Both favour symbols that reach more of the grammar.
 module Language.Happy.Sized
     ( Range (..)
+    , Generator
+    , generator
     , genSized
     , ranges
     ) where
@@ -51,47 +53,75 @@ ranges grammar terminals = Map.intersectionWith Range mins maxes
     later = rounds !! (2 * Map.size grammar + 2)
     maxes = Map.mapWithKey (\s n -> if Map.lookup s later == Just n then Just n else Nothing) settled
 
--- | Draws a tree of the start symbol with @n@ tokens, or as close to it as the
--- grammar allows.
-genSized :: Rules -> Map Text token -> Sym -> Int -> Gen (GenTree token)
-genSized grammar tokens start = \n -> build (clamp n (rangeOf start)) start
+-- | A grammar prepared for generating trees. It's expensive to make, so make
+-- one and generate all trees from it.
+data Generator token = Generator
+    { genTokenMap :: Map Text token
+    , genRanges   :: Map Sym Range
+    , genReach    :: Map Sym (Set Sym)
+    , genOptions  :: Map Sym [([Sym], Range, Double)]
+    , genStart    :: Sym
+    }
+
+generator :: Rules -> Map Text token -> Sym -> Generator token
+generator grammar tokens start = Generator
+    { genTokenMap = tokens
+    , genRanges = rs
+    , genReach = reached
+      -- Weighted by the square root of how many symbols a production reaches,
+      -- so big productions come up more often without crowding out small ones.
+    , genOptions = Map.map (\prods -> [ (prod, r, sqrt (fromIntegral (Set.size (Set.unions (map (reachOf reached) prod))))) | prod <- prods, Just r <- [prodRange tokens rs prod] ]) grammar
+    , genStart = start
+    }
   where
     rs = ranges grammar (Map.keysSet tokens)
     reached = reach grammar
 
-    -- The productions of every nonterminal that make finite trees, with their
-    -- size ranges and how likely they are: the square root of how many
-    -- symbols they reach, so that productions with more in them come up more
-    -- often without crowding out the small ones.
-    options = Map.map (\prods -> [ (prod, r, sqrt (fromIntegral (Set.size (Set.unions (map reachOf prod))))) | prod <- prods, Just r <- [prodRange prod] ]) grammar
-    reachOf s = Map.findWithDefault (Set.singleton s) s reached
+-- | Generate a tree of the start symbol with @n@ tokens (or as close as the
+-- grammar allows).
+genSized :: Generator token -> Int -> Gen (GenTree token)
+genSized g n = build g (clamp n (rangeOf g (genStart g))) (genStart g)
 
-    rangeOf s@(Sym name _)
-        | Map.member name tokens = Range 1 (Just 1)
-        | otherwise = Map.findWithDefault (error $ "genSized: " ++ show s ++ " makes no finite tree") s rs
+build :: Generator token -> Int -> Sym -> Gen (GenTree token)
+build g b sym@(Sym name _) = case Map.lookup name (genTokenMap g) of
+    Just token -> return $ Leaf token
+    Nothing -> do
+        let candidates = Map.findWithDefault [] sym (genOptions g)
+            fitting = [ (w, (prod, r)) | (prod, r, w) <- candidates, fits b r ]
+        -- Not every size between minimum and maximum is possible (e.g.
+        -- @Gap : x | x x x@ can't make 2), so we take the closest.
+        (prod, r) <- if null fitting
+            then return $ minimumBy (comparing (distance b . snd)) [ (prod, r) | (prod, r, _) <- candidates ]
+            else pickWeighted fitting
+        shares <- split (clamp b r) [ (rangeOf g s, Set.size (reachOf (genReach g) s)) | s <- prod ]
+        Node sym <$> zipWithM (build g) shares prod
 
-    -- 'Nothing' if a symbol makes no finite tree.
-    prodRange prod = foldr add (Range 0 (Just 0)) <$> mapM symRange prod
+reachOf :: Map Sym (Set Sym) -> Sym -> Set Sym
+reachOf reached s = Map.findWithDefault (Set.singleton s) s reached
+
+rangeOf :: Generator token -> Sym -> Range
+rangeOf g s@(Sym name _)
+    | Map.member name (genTokenMap g) = Range 1 (Just 1)
+    | otherwise = Map.findWithDefault (error $ "genSized: " ++ show s ++ " makes no finite tree") s (genRanges g)
+
+-- | Token range of a production, or 'Nothing' if one of its symbols can't
+-- produce a finite tree.
+prodRange :: Map Text token -> Map Sym Range -> [Sym] -> Maybe Range
+prodRange tokens rs prod = foldr add (Range 0 (Just 0)) <$> mapM symRange prod
+  where
     symRange s@(Sym name _)
         | Map.member name tokens = Just (Range 1 (Just 1))
         | otherwise = Map.lookup s rs
     add (Range a b) (Range c d) = Range (a + c) ((+) <$> b <*> d)
 
-    build b sym@(Sym name _) = case Map.lookup name tokens of
-        Just token -> return $ Leaf token
-        Nothing -> do
-            let candidates = Map.findWithDefault [] sym options
-                fitting = [ (w, (prod, r)) | (prod, r, w) <- candidates, fits b r ]
-            -- A size between the fewest and the most isn't always possible.
-            (prod, r) <- if null fitting
-                then return $ minimumBy (comparing (distance b . snd)) [ (prod, r) | (prod, r, _) <- candidates ]
-                else pickWeighted fitting
-            shares <- split (clamp b r) [ (rangeOf s, Set.size (reachOf s)) | s <- prod ]
-            Node sym <$> zipWithM build shares prod
+fits :: Int -> Range -> Bool
+fits b (Range lo hi) = lo <= b && maybe True (>= b) hi
 
-    fits b (Range lo hi) = lo <= b && maybe True (>= b) hi
-    distance b (Range lo hi) = max (lo - b) (maybe 0 (b -) hi)
-    clamp b (Range lo hi) = max lo (maybe b (min b) hi)
+distance :: Int -> Range -> Int
+distance b (Range lo hi) = max (lo - b) (maybe 0 (b -) hi)
+
+clamp :: Int -> Range -> Int
+clamp b (Range lo hi) = max lo (maybe b (min b) hi)
 
 -- | Picks one of the values with a probability proportional to its weight.
 pickWeighted :: [(Double, a)] -> Gen a

@@ -7,7 +7,7 @@ import           Examples.Files        (readAlexFile, readHappyFile)
 import           Examples.Mini.Lexer   (lexClasses, runAlex)
 import           Examples.Mini.Parser  (parseProgram)
 import           Language.Happy.Linker (Lexer, defaultLinkConfig,
-                                        generateChecked)
+                                        generateChecked, linkGenerator)
 import           Test.Hspec            (Spec, describe, it, runIO,
                                         shouldSatisfy)
 import           Test.QuickCheck       (forAll)
@@ -21,5 +21,5 @@ spec = describe "generateChecked" $ do
     happy <- runIO $ readHappyFile "test/Examples/Mini/Parser.y"
 
     it "makes programs that the language's own parser accepts" $
-        forAll (generateChecked defaultLinkConfig alex miniLexer "Program" happy) $ \code ->
+        forAll (generateChecked miniLexer (linkGenerator defaultLinkConfig alex "Program" happy)) $ \code ->
             runAlex (Text.unpack code) parseProgram `shouldSatisfy` isRight

@@ -5,6 +5,8 @@
 module Language.Happy.Arbitrary
     ( Config (..)
     , defConfig
+    , Generator
+    , fromGrammar
     , genTokens
     , genTree
     ) where
@@ -14,7 +16,7 @@ import           Language.Happy.Ast     (Node, Sym (..))
 import           Language.Happy.GenTree (GenTree, flatten)
 import           Language.Happy.Grammar (extractTokens, fromAst)
 import           Language.Happy.Lexer   (Lexeme)
-import           Language.Happy.Sized   (genSized)
+import           Language.Happy.Sized   (Generator, genSized, generator)
 import qualified Test.QuickCheck.Gen    as Gen
 import           Test.QuickCheck.Gen    (Gen)
 
@@ -26,14 +28,15 @@ newtype Config token = Config
 defConfig :: (Text -> token) -> Config token
 defConfig parseToken = Config{parseToken}
 
--- | Returns the tokens of a tree from 'genTree'.
-genTokens :: Config token -> Text -> Node (Lexeme Text) -> Gen [token]
-genTokens cfg start g = flatten <$> genTree cfg start g
+-- | Prepare a Happy grammar for generating trees from its start rule.
+fromGrammar :: Config token -> Text -> Node (Lexeme Text) -> Generator token
+fromGrammar cfg start g = generator (fromAst start g) (extractTokens (parseToken cfg) g) (Sym start [])
 
--- | Draws trees with QuickCheck's size in tokens, or as close as the grammar
--- allows.
-genTree :: Config token -> Text -> Node (Lexeme Text) -> Gen (GenTree token)
-genTree cfg start g = Gen.sized gen
-  where
-    -- Shared between draws, so the size ranges are worked out once.
-    gen = genSized (fromAst start g) (extractTokens (parseToken cfg) g) (Sym start [])
+-- | Generate a tree and return its tokens.
+genTokens :: Generator token -> Gen [token]
+genTokens g = flatten <$> genTree g
+
+-- | Generate a tree with QuickCheck's size as the number of tokens (or as close
+-- as the grammar allows).
+genTree :: Generator token -> Gen (GenTree token)
+genTree = Gen.sized . genSized

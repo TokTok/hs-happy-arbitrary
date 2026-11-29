@@ -10,7 +10,8 @@ import           Language.Alex.Parser  (parseAlex)
 import           Language.Happy.Ast    (Node)
 import           Language.Happy.Lexer  (Lexeme, runAlex)
 import           Language.Happy.Linker (Lexer, defaultLinkConfig,
-                                        generateChecked, generateSource)
+                                        generateChecked, generateSource,
+                                        linkGenerator)
 import           Language.Happy.Parser (parseGrammar)
 import           Test.Hspec            (Spec, describe, it, shouldBe,
                                         shouldSatisfy)
@@ -62,22 +63,22 @@ spec :: Spec
 spec = do
     describe "generateSource" $ do
         it "doesn't make another token's keyword" $ do
-            results <- generate $ vectorOf 200 $ generateSource defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : ID { () }"])
+            results <- generate $ vectorOf 200 $ generateSource (linkGenerator defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : ID { () }"]))
             results `shouldSatisfy` all (either (const False) (/= "if"))
 
         it "switches start code before a token that needs it" $ do
-            result <- generate $ generateSource defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : '/*' WORD '*/' { () }"])
+            result <- generate $ generateSource (linkGenerator defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : '/*' WORD '*/' { () }"]))
             fmap Text.words result `shouldSatisfy` either (const False) isComment
 
         it "says which token has no lexer rule" $ do
-            result <- generate $ generateSource defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : NONE { () }"])
+            result <- generate $ generateSource (linkGenerator defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : NONE { () }"]))
             result `shouldBe` Left "no lexer rule makes Missing in start code 0"
 
         it "says which token has no class" $ do
-            result <- generate $ generateSource defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : ODD { () }"])
+            result <- generate $ generateSource (linkGenerator defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : ODD { () }"]))
             result `shouldBe` Left "the token pattern { Odd } has no class we know"
 
     describe "generateChecked" $
         it "keeps tokens apart that would lex as one" $
-            forAll (generateChecked defaultLinkConfig wordsLexer readWords "S" (wordsGrammar ["S : ID ID { () }"])) $ \code ->
+            forAll (generateChecked readWords (linkGenerator defaultLinkConfig wordsLexer "S" (wordsGrammar ["S : ID ID { () }"]))) $ \code ->
                 readWords code `shouldBe` Just ["IdVar", "IdVar"]
